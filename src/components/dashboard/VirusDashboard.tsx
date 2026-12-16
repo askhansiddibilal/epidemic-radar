@@ -12,6 +12,7 @@ import { EcoRiskPanel } from './EcoRiskPanel';
 import { EarlyWarningPanel } from './EarlyWarningPanel';
 import { VectorHostMap } from './VectorHostMap';
 import { ProvinceBubbleMap, PROVINCE_MAP_CFG } from './ProvinceBubbleMap';
+import { SurveillanceIntelligence } from '@/components/intelligence/SurveillanceIntelligence';
 import { VECTOR_HOST_MAPS } from '@/lib/vectorHostMaps';
 import { Loader2, Database, Radio, Leaf, Bug } from 'lucide-react';
 
@@ -52,7 +53,8 @@ export function VirusDashboard({ virusId }: Props) {
   const [countriesData, setCountriesData] = useState<CountriesData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'genomic' | 'outbreak' | 'ecorisk' | 'vectorhost'>('genomic');
+  const [tab, setTab] = useState<'genomic' | 'outbreak' | 'ecorisk' | 'vectorhost' | 'surveillance'>('genomic');
+  const hasSurveillance = true;
   const hasMonitor   = MONITOR_ENABLED.has(virusId);
   const hasEcoRisk   = ECORISK_ENABLED.has(virusId);
   const hasVectorMap = !!VECTOR_HOST_MAPS[virusId];
@@ -118,41 +120,12 @@ export function VirusDashboard({ virusId }: Props) {
     );
   }
 
-  if (error || !data) {
-    return (
-      <div className="rounded-xl border border-red-100 bg-red-50 px-6 py-10 text-center text-red-600">
-        {t('no_data')}
-        {error && <p className="mt-1 text-sm opacity-70">{error}</p>}
-      </div>
-    );
-  }
-
-  if (data.total === 0) {
-    return (
-      <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-16 text-center">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100">
-          <Database className="h-7 w-7 text-gray-400" />
-        </div>
-        <h3 className="text-base font-semibold text-gray-700">No sequences imported yet</h3>
-        <p className="mt-2 max-w-sm mx-auto text-sm text-gray-400">
-          This pathogen is catalogued in InfectoNET but its genomic sequence database has not been loaded.
-          Data will appear here once sequences are imported from NCBI, GISAID or Nextstrain.
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-2 text-xs text-gray-400">
-          {['NCBI GenBank', 'GISAID', 'Nextstrain', 'Pathoplexus'].map(src => (
-            <span key={src} className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1">{src}</span>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
   const totalCountries = Object.keys(countryStat).length;
 
   return (
     <div className="space-y-6">
       {/* Tab switcher */}
-      {(hasMonitor || hasEcoRisk || hasVectorMap) && (
+      {(hasSurveillance || hasMonitor || hasEcoRisk || hasVectorMap) && (
         <div className="flex gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 w-fit flex-wrap">
           <button
             onClick={() => setTab('genomic')}
@@ -164,6 +137,17 @@ export function VirusDashboard({ virusId }: Props) {
           >
             <Database className="h-4 w-4" />
             Genomic Data
+          </button>
+          <button
+            onClick={() => setTab('surveillance')}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+              tab === 'surveillance'
+                ? 'bg-white shadow-sm text-gray-900'
+                : 'text-gray-500 hover:text-gray-700'
+            }`}
+          >
+            <Radio className="h-4 w-4 text-blue-600" />
+            Surveillance Intelligence
           </button>
           {hasMonitor && (
             <button
@@ -208,6 +192,11 @@ export function VirusDashboard({ virusId }: Props) {
         </div>
       )}
 
+      {/* ── Surveillance Intelligence tab ── */}
+      {tab === 'surveillance' && (
+        <SurveillanceIntelligence key={virusId} virusId={virusId} />
+      )}
+
       {/* ── Outbreak Monitor tab ── */}
       {tab === 'outbreak' && <OutbreakMonitor key={virusId} virusId={virusId} />}
 
@@ -244,7 +233,22 @@ export function VirusDashboard({ virusId }: Props) {
       )}
 
       {/* ── Genomic Data tab (default) ── */}
-      {tab === 'genomic' && (
+      {tab === 'genomic' && (error || !data) ? (
+        <div className="rounded-xl border border-red-100 bg-red-50 px-6 py-10 text-center text-red-600">
+          {t('no_data')}
+          {error && <p className="mt-1 text-sm opacity-70">{error}</p>}
+        </div>
+      ) : tab === 'genomic' && data?.total === 0 ? (
+        <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-16 text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100">
+            <Database className="h-7 w-7 text-gray-400" />
+          </div>
+          <h3 className="text-base font-semibold text-gray-700">No legacy genomic sequences imported</h3>
+          <p className="mt-2 max-w-sm mx-auto text-sm text-gray-400">
+            The original pathogen database has no records. You can still use the Surveillance Intelligence tab to view data from the Epidemic Radar database.
+          </p>
+        </div>
+      ) : tab === 'genomic' && data ? (
         <>
           {/* Summary chips */}
           <div className="flex flex-wrap gap-3">
@@ -286,7 +290,7 @@ export function VirusDashboard({ virusId }: Props) {
           {/* Auto-discovered additional insights */}
           <VirusInsights records={data.records} />
         </>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -49,3 +49,7 @@ figures/
 
 # Draft manuscripts — kept local, not published
 docs/manuscripts/
+
+# Python cache files
+__pycache__/
+*.py[cod]
