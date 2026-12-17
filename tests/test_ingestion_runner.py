@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from epidemic_radar.ingestion.downloader import DownloadResult
 from epidemic_radar.ingestion.policy import SourcePolicyError
@@ -27,6 +28,10 @@ class FakeCollection:
     def __init__(self, document=None):
         self.document = document
         self.find_calls = []
+        self.documents = []
+        if document is not None:
+            self.documents.append(dict(document))
+        self.indexes = []
 
     def find_one(self, query):
         self.find_calls.append(query)
@@ -34,12 +39,38 @@ class FakeCollection:
             return dict(self.document)
         return None
 
+    def create_index(self, keys, **kwargs):
+        self.indexes.append((keys, kwargs))
+        return kwargs.get("name")
+
+    def insert_one(self, document):
+        self.documents.append(dict(document))
+        return SimpleNamespace(inserted_id=document.get("runId"))
+
+    def update_one(self, query, update):
+        document = next(
+            (
+                item
+                for item in self.documents
+                if all(item.get(key) == value for key, value in query.items())
+            ),
+            None,
+        )
+        if document is None:
+            return SimpleNamespace(matched_count=0)
+
+        document.update(update.get("$set", {}))
+        for key, value in update.get("$push", {}).items():
+            document.setdefault(key, []).append(value)
+        return SimpleNamespace(matched_count=1)
+
 
 class FakeDatabase:
     def __init__(self, source):
         self.collections = {
             "source_registry": FakeCollection(source),
             "sequence_records": FakeCollection(),
+            "ingestion_runs": FakeCollection(),
         }
 
     def __getitem__(self, name):
@@ -93,6 +124,23 @@ class TestRegisteredIngestionRunner(unittest.TestCase):
 
         self.assertEqual(calls, [("test-nextstrain", 10, 42)])
         self.assertEqual(result["status"], "dry_run")
+        self.assertTrue(result["runId"])
+        run = self.database["ingestion_runs"].documents[0]
+        self.assertEqual(run["status"], "dry_run")
+        self.assertEqual(run["stage"], "finished")
+        self.assertEqual(run["recordsPrepared"], 1)
+        self.assertEqual(
+            [item["stage"] for item in run["stageHistory"]],
+            [
+                "started",
+                "policy_validation",
+                "downloading",
+                "downloaded",
+                "preparing",
+                "prepared",
+                "finished",
+            ],
+        )
         self.assertEqual(result["recordsPrepared"], 1)
         self.assertEqual(result["recordsRejected"], 0)
         self.assertEqual(
@@ -141,6 +189,49 @@ class TestRegisteredIngestionRunner(unittest.TestCase):
                 "test-nextstrain",
                 downloader=lambda *args, **kwargs: self.download_result,
             )
+
+    def test_policy_failure_is_persisted_as_failed_run(self):
+        self.database = FakeDatabase(source_document(policyStatus="not_reviewed"))
+
+        with self.assertRaises(SourcePolicyError):
+            run_registered_ingestion(
+                self.database,
+                "test-nextstrain",
+                downloader=lambda *args, **kwargs: self.download_result,
+            )
+
+        run = self.database["ingestion_runs"].documents[0]
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["errorType"], "SourcePolicyError")
+        self.assertEqual(run["stage"], "failed")
+        self.assertIsNotNone(run["completedAt"])
+
+    def test_download_failure_is_persisted_and_reraised(self):
+        def failing_downloader(*args, **kwargs):
+            raise OSError("simulated download failure")
+
+        with self.assertRaisesRegex(OSError, "simulated download failure"):
+            run_registered_ingestion(
+                self.database,
+                "test-nextstrain",
+                downloader=failing_downloader,
+            )
+
+        run = self.database["ingestion_runs"].documents[0]
+        self.assertEqual(run["status"], "failed")
+        self.assertEqual(run["errorType"], "OSError")
+        self.assertIn("simulated download failure", run["errorMessage"])
+
+    def test_invalid_run_arguments_are_rejected_before_run_creation(self):
+        with self.assertRaises(ValueError):
+            run_registered_ingestion(
+                self.database,
+                "test-nextstrain",
+                allow_partial=True,
+                dry_run=True,
+            )
+
+        self.assertEqual(self.database["ingestion_runs"].documents, [])
 
 
 if __name__ == "__main__":
