@@ -4,6 +4,8 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
+from pymongo.errors import PyMongoError
+
 from epidemic_radar.ingestion.downloader import (
     DownloadResult,
     download_nextstrain_metadata,
@@ -107,7 +109,7 @@ def run_registered_ingestion(
         summary = {
             key: value
             for key, value in report.items()
-            if key not in {"records", "download", "status"}
+            if key not in {"records", "download", "status", "runId"}
         }
         summary["resultStatus"] = report["status"]
         summary["download"] = downloaded.metadata
@@ -129,7 +131,13 @@ def run_registered_ingestion(
     except Exception as error:
         try:
             run_store.fail(run_id, error)
-        except (RuntimeError, OSError, ValueError, TypeError) as tracking_error:
+        except (
+            PyMongoError,
+            RuntimeError,
+            OSError,
+            ValueError,
+            TypeError,
+        ) as tracking_error:
             error.add_note(
                 "Additionally, the ingestion-run failure could not be "
                 f"persisted: {tracking_error!r}"
