@@ -15,6 +15,7 @@ const SOURCE_REGISTRY = [
     pathogenId: 'covid19',
     url: 'https://data.nextstrain.org/files/ncov/open/100k/metadata.tsv.xz',
     dataFormat: 'tsv.xz',
+    adapterId: 'nextstrain',
 
     technicalStatus: 'previously_ingested',
     policyStatus: 'not_reviewed',
