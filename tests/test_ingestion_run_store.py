@@ -140,6 +140,37 @@ class TestIngestionRunStore(unittest.TestCase):
         self.assertEqual(run["errorType"], "OSError")
         self.assertIn("download failed", run["errorMessage"])
 
+    def test_failure_persists_additional_write_result(self):
+        self.store.start(
+            run_id="run-write-failure",
+            source={
+                "sourceId": "source",
+                "pathogenId": "covid19",
+                "adapterId": "nextstrain",
+            },
+            dry_run=False,
+            limit=10,
+            seed=42,
+        )
+        result = {
+            "outcome": "partial",
+            "attempted": 2,
+            "inserted": 1,
+            "failed": 1,
+        }
+        self.store.fail(
+            "run-write-failure",
+            RuntimeError("bulk write failed"),
+            fields={"writeResult": result},
+        )
+        document = next(
+            item
+            for item in self.collection.documents
+            if item["runId"] == "run-write-failure"
+        )
+        self.assertEqual(document["writeResult"], result)
+        self.assertEqual(document["status"], "failed")
+
     def test_terminal_run_cannot_be_updated_again(self):
         self.advance_to_prepared()
         self.store.complete("run-1", status="completed")

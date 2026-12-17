@@ -163,23 +163,36 @@ class IngestionRunStore:
         if result.matched_count != 1:
             raise RuntimeError(f"Could not complete prepared ingestion run {run_id!r}.")
 
-    def fail(self, run_id: str, error: Exception) -> None:
+    def fail(
+        self,
+        run_id: str,
+        error: Exception,
+        fields: dict[str, Any] | None = None,
+    ) -> None:
         if not isinstance(error, Exception):
             raise TypeError("error must be an Exception.")
+
+        values = self._validate_fields(fields)
         now = datetime.now(UTC)
+        values.update(
+            {
+                "status": "failed",
+                "stage": "failed",
+                "updatedAt": now,
+                "completedAt": now,
+                "errorType": type(error).__name__,
+                "errorMessage": str(error)[:2000],
+            }
+        )
+
         result = self.collection.update_one(
             {"runId": run_id, "status": "running"},
             {
-                "$set": {
-                    "status": "failed",
-                    "stage": "failed",
-                    "errorType": type(error).__name__,
-                    "errorMessage": str(error)[:2000],
-                    "updatedAt": now,
-                    "completedAt": now,
-                },
+                "$set": values,
                 "$push": {"stageHistory": {"stage": "failed", "at": now}},
             },
         )
         if result.matched_count != 1:
-            raise RuntimeError(f"Could not mark ingestion run {run_id!r} as failed.")
+            raise RuntimeError(
+                f"Could not record failure for active ingestion run {run_id!r}."
+            )

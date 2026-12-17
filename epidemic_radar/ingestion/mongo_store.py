@@ -4,6 +4,15 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from pymongo import UpdateOne
+from pymongo.errors import BulkWriteError, PyMongoError
+
+
+class MongoIngestionWriteError(RuntimeError):
+    """A MongoDB write failed; records the confirmed or uncertain outcome."""
+
+    def __init__(self, message: str, write_result: dict[str, Any]):
+        super().__init__(message)
+        self.write_result = write_result
 
 
 class UnsafeDatabaseSchemaError(RuntimeError):
@@ -127,7 +136,72 @@ class MongoIngestionStore:
                 )
             )
 
-        result = self.collection.bulk_write(operations, ordered=False)
+        try:
+            result = self.collection.bulk_write(operations, ordered=False)
+        except BulkWriteError as error:
+            details = error.details or {}
+            write_errors = details.get("writeErrors", [])
+            inserted = int(details.get("nInserted", 0))
+            upserted = int(details.get("nUpserted", 0))
+            matched = int(details.get("nMatched", 0))
+            failed = len(write_errors)
+            successful = inserted + upserted + matched
+
+            if details.get("writeConcernErrors"):
+                outcome = "unknown"
+            elif successful and failed:
+                outcome = "partial"
+            elif failed and not successful:
+                outcome = "failed"
+            else:
+                outcome = "unknown"
+
+            summary = {
+                "outcome": outcome,
+                "attempted": len(records),
+                "inserted": inserted,
+                "upserted": upserted,
+                "matched": matched,
+                "modified": int(details.get("nModified", 0)),
+                "deleted": int(details.get("nRemoved", 0)),
+                "failed": failed,
+                "failedOperations": [
+                    {
+                        "index": item.get("index"),
+                        "code": item.get("code"),
+                        "message": str(item.get("errmsg", ""))[:500],
+                    }
+                    for item in write_errors[:100]
+                ],
+                "writeConcernErrors": [
+                    {
+                        "code": item.get("code"),
+                        "message": str(item.get("errmsg", ""))[:500],
+                    }
+                    for item in details.get("writeConcernErrors", [])[:20]
+                ],
+            }
+            raise MongoIngestionWriteError(
+                "MongoDB bulk write failed; partial results were captured.",
+                summary,
+            ) from error
+        except PyMongoError as error:
+            summary = {
+                "outcome": "unknown",
+                "attempted": len(records),
+                "inserted": None,
+                "upserted": None,
+                "matched": None,
+                "modified": None,
+                "deleted": None,
+                "failed": None,
+                "failedOperations": [],
+                "writeConcernErrors": [],
+            }
+            raise MongoIngestionWriteError(
+                "MongoDB write outcome is unknown; inspect the database before retrying.",
+                summary,
+            ) from error
 
         return {
             "processed": len(records),

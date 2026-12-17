@@ -130,7 +130,13 @@ def run_registered_ingestion(
 
     except Exception as error:
         try:
-            run_store.fail(run_id, error)
+            write_result = getattr(error, "write_result", None)
+            failure_fields = (
+                {"writeResult": write_result}
+                if isinstance(write_result, dict)
+                else None
+            )
+            run_store.fail(run_id, error, fields=failure_fields)
         except (
             PyMongoError,
             RuntimeError,

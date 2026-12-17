@@ -1,7 +1,12 @@
 import unittest
 from types import SimpleNamespace
 
-from epidemic_radar.ingestion.mongo_store import MongoIngestionStore
+from pymongo.errors import BulkWriteError, NetworkTimeout
+
+from epidemic_radar.ingestion.mongo_store import (
+    MongoIngestionStore,
+    MongoIngestionWriteError,
+)
 
 
 class FakeCollection:
@@ -84,6 +89,53 @@ class TestMongoStoreHardening(unittest.TestCase):
 
         self.assertEqual(collection.created_indexes, [])
         self.assertIsNone(collection.operations)
+
+    def test_bulk_write_error_reports_confirmed_partial_success(self):
+        collection = FakeCollection()
+
+        def fail(operations, ordered=False):
+            collection.operations = operations
+            raise BulkWriteError(
+                {
+                    "writeErrors": [
+                        {"index": 1, "code": 11000, "errmsg": "duplicate key"}
+                    ],
+                    "nInserted": 1,
+                    "nUpserted": 0,
+                    "nMatched": 0,
+                    "nModified": 0,
+                    "nRemoved": 0,
+                }
+            )
+
+        collection.bulk_write = fail
+        first = sample_record()
+        second = sample_record()
+        second["sourceRecordId"] = "stable-record-002"
+
+        with self.assertRaises(MongoIngestionWriteError) as caught:
+            MongoIngestionStore(collection).write_records([first, second])
+
+        result = caught.exception.write_result
+        self.assertEqual(result["outcome"], "partial")
+        self.assertEqual(result["attempted"], 2)
+        self.assertEqual(result["inserted"], 1)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["failedOperations"][0]["index"], 1)
+
+    def test_network_failure_marks_write_outcome_unknown(self):
+        collection = FakeCollection()
+
+        def fail(operations, ordered=False):
+            raise NetworkTimeout("connection lost")
+
+        collection.bulk_write = fail
+
+        with self.assertRaises(MongoIngestionWriteError) as caught:
+            MongoIngestionStore(collection).write_records([sample_record()])
+
+        self.assertEqual(caught.exception.write_result["outcome"], "unknown")
+        self.assertIsNone(caught.exception.write_result["inserted"])
 
     def test_valid_unique_batch_is_written_once(self):
         collection = FakeCollection()
