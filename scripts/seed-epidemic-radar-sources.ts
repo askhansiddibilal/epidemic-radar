@@ -17,15 +17,9 @@ const SOURCE_REGISTRY = [
     dataFormat: 'tsv.xz',
     adapterId: 'nextstrain',
 
-    technicalStatus: 'previously_ingested',
-    policyStatus: 'not_reviewed',
-    ingestionStatus: 'historical_success',
-    automaticIngestionEnabled: false,
-
     verificationNotes:
       'A previous local ingestion run successfully stored 100 records. ' +
       'This does not establish current endpoint availability or dataset completeness.',
-
     policyNotes:
       'Usage, attribution, and redistribution requirements have not yet been reviewed.',
   },
@@ -57,10 +51,23 @@ async function main() {
         filter: { sourceId: source.sourceId },
         update: {
           $set: {
-            ...source,
+            sourceName: source.sourceName,
+            sourceType: source.sourceType,
+            datasetId: source.datasetId,
+            datasetName: source.datasetName,
+            pathogenId: source.pathogenId,
+            url: source.url,
+            dataFormat: source.dataFormat,
+            adapterId: source.adapterId,
             updatedAt: now,
           },
           $setOnInsert: {
+            technicalStatus: 'previously_ingested',
+            policyStatus: 'not_reviewed',
+            ingestionStatus: 'historical_success',
+            automaticIngestionEnabled: false,
+            verificationNotes: source.verificationNotes,
+            policyNotes: source.policyNotes,
             createdAt: now,
           },
         },
@@ -70,15 +77,14 @@ async function main() {
 
     const result = await collection.bulkWrite(operations);
 
-    console.log('Epidemic Radar source registry seeded.');
+    console.log('Epidemic Radar source registry seeded safely.');
     console.log(`Source definitions: ${SOURCE_REGISTRY.length}`);
     console.log(`Inserted: ${result.upsertedCount}`);
     console.log(`Updated: ${result.modifiedCount}`);
     console.log(`Matched: ${result.matchedCount}`);
-
-    const storedCount = await collection.countDocuments();
-
-    console.log(`Total registered datasets: ${storedCount}`);
+    console.log(
+      'Existing technical and policy decisions were preserved.',
+    );
   } finally {
     await mongoose.disconnect();
   }
